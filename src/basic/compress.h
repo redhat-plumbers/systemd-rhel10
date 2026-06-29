@@ -131,3 +131,7 @@ static inline const char* default_compression_extension(void) {
 }
 
 int decompress_stream(const char *filename, int fdf, int fdt, uint64_t max_bytes);
+/* Returns ZSTD_DStreamOutSize() — the streaming decompressor's recommended output buffer size, which
+ * decompress_blob() uses to size its initial buffer — or 0 if libzstd is unavailable. Exposed so tests
+ * can line content up with the decoder's buffer boundary instead of hardcoding the value. */
+size_t zstd_dstream_out_size(void);
