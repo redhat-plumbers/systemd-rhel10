@@ -158,6 +158,7 @@ struct sd_event {
         bool need_process_child:1;
         bool watchdog:1;
         bool profile_delays:1;
+        bool ratelimit_expired:1;
 
         int exit_code;
 
@@ -4523,6 +4524,8 @@ _public_ int sd_event_prepare(sd_event *e) {
         /* Make sure that none of the preparation callbacks ends up freeing the event source under our feet */
         PROTECT_EVENT(e);
 
+        e->ratelimit_expired = false;
+
         if (e->exit_requested)
                 goto pending;
 
@@ -4823,15 +4826,21 @@ _public_ int sd_event_wait(sd_event *e, uint64_t timeout) {
         if (r < 0)
                 goto finish;
         else if (r == 1) {
-                /* Ratelimit expiry callback was called. Let's postpone processing pending sources and
-                 * put loop in the initial state in order to evaluate (in the next iteration) also sources
-                 * there were potentially re-enabled by the callback.
+                /* Ratelimit expiry callback was called. Let's postpone processing pending sources in order
+                 * to evaluate (in the next iteration) also sources that were potentially re-enabled by the
+                 * callback. Report this as pending rather than returning 0, as the caller would block
+                 * otherwise. sd_event_dispatch() then returns right away.
                  *
-                 * Wondering why we treat only this invocation of process_timer() differently? Once event
-                 * source is ratelimited we essentially transform it into CLOCK_MONOTONIC timer hence
-                 * ratelimit expiry callback is never called for any other timer type. */
-                r = 0;
-                goto finish;
+                 * Wondering why we treat only the CLOCK_BOOTTIME invocation of process_timer() differently?
+                 * Once event source is ratelimited we essentially transform it into a CLOCK_BOOTTIME timer
+                 * hence ratelimit expiry callback is never called for any other timer type.
+                 *
+                 * Note that we don't short-circuit earlier because all timer prioqs must be fully processed
+                 * as their timerfds may have already been flushed by process_epoll(), so skipping them would
+                 * leave those sources unprocessed and the timerfds un-rearmed. */
+                e->ratelimit_expired = true;
+                e->state = SD_EVENT_PENDING;
+                return 1;
         }
 
         if (event_next_pending(e)) {
@@ -4856,6 +4865,12 @@ _public_ int sd_event_dispatch(sd_event *e) {
         assert_return(!event_origin_changed(e), -ECHILD);
         assert_return(e->state != SD_EVENT_FINISHED, -ESTALE);
         assert_return(e->state == SD_EVENT_PENDING, -EBUSY);
+
+        if (e->ratelimit_expired) {
+                /* A ratelimit expiry callback was called in this iteration, don't dispatch anything else. */
+                e->state = SD_EVENT_INITIAL;
+                return 1;
+        }
 
         if (e->exit_requested)
                 return dispatch_exit(e);
