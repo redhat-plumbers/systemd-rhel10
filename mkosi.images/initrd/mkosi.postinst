@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+set -eux
+
+# RHEL-10-only: we explicitly disable the systemd-pcrosseparator.service in the RHEL 10 RPM, but some of
+# the TEST-70-TPM2 subtests expect this service to be enabled, otherwise the measurements won't match
+#
+# See: https://gitlab.com/redhat/centos-stream/rpms/systemd/-/commit/f3ed1fc3eca404a9f5a45c56fd84abbc9cb49510
+ln -sv "$BUILDROOT/usr/lib/systemd/system/systemd-pcrosseparator.service" "$BUILDROOT/usr/lib/systemd/system/sysinit.target.wants/systemd-pcrosseparator.service"
